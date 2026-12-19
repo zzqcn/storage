@@ -160,9 +160,7 @@ fail:
 
 static int run(const char *data, size_t data_len, uint32_t N, field_info_t *field_info) {
     uint32_t i;
-    // uint64_t start, stop, total = 0;
 
-    // start = rte_rdtsc();
     for (i = 0; i < N; i++) {
         reset_field_infos(field_info);
         parse(data, data_len, field_info);
@@ -170,9 +168,6 @@ static int run(const char *data, size_t data_len, uint32_t N, field_info_t *fiel
         print_field_infos(field_info);
 #endif
     }
-    // stop = rte_rdtsc();
-
-    // printf(FMT64 " cycles\n", stop - start);
 
     return 0;
 }

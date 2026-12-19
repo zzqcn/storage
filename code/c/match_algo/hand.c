@@ -3,23 +3,22 @@
 #include "common.h"
 
 #include <string.h>
-#include <ctype.h>
 
 #define ZQ_OK 0
 
 #define ZQ_E_DISSECT_INVALID    (-12001) /* 参数无效 */
 #define ZQ_E_DISSECT_INCOMPLETE (-12002) /* 数据不足，需更多字节 */
 
-/* 大小写不敏感比较（已知名全小写）；相等返回 0 */
-static int case_eq(const char *a, size_t alen, const char *b) {
-    size_t blen = strlen(b);
+/* 大小写不敏感比较（已知名全小写，blen 用编译期常量传入）；相等返回 0 */
+static int case_eq(const char *a, size_t alen, const char *b, size_t blen) {
+    size_t i;
     if (alen != blen) {
         return 1;
     }
-    for (size_t i = 0; i < alen; i++) {
+    for (i = 0; i < alen; i++) {
         char c = a[i];
         if (c >= 'A' && c <= 'Z') {
-            c = (c + 32);
+            c += 32;
         }
         if (c != b[i]) {
             return 1;
@@ -28,15 +27,31 @@ static int case_eq(const char *a, size_t alen, const char *b) {
     return 0;
 }
 
+/* 编译期用 sizeof 算长度，避免运行时 strlen */
+#define CASE_EQ(a, alen, str) case_eq((a), (alen), (str), sizeof(str) - 1)
+
 /* 找 \r\n，返回指向 \r 的指针；未找到返回 end */
 static const char *find_crlf(const char *p, const char *end) {
-    while (p + 1 < end) {
-        if (p[0] == '\r' && p[1] == '\n') {
-            return p;
+    const char *r = memchr(p, '\r', (size_t)(end - p));
+    while (r != NULL) {
+        if (r + 1 < end && r[1] == '\n') {
+            return r;
         }
-        p++;
+        r = memchr(r + 1, '\r', (size_t)(end - r - 1));
     }
     return end;
+}
+
+/* 找 header 结束标记 \r\n\r\n，返回指向第一个 \r 的指针；未找到返回 NULL */
+static const char *find_hdr_end(const char *p, const char *end) {
+    const char *r = memchr(p, '\r', (size_t)(end - p));
+    while (r != NULL) {
+        if (r + 3 < end && r[1] == '\n' && r[2] == '\r' && r[3] == '\n') {
+            return r;
+        }
+        r = memchr(r + 1, '\r', (size_t)(end - r - 1));
+    }
+    return NULL;
 }
 
 /* 去首尾空白，原地收缩指针与长度 */
@@ -113,13 +128,7 @@ static int http_parse(const char *data, size_t len, field_info_t *out) {
     const char *end = data + len;
 
     /* 找 header 结束标记 \r\n\r\n */
-    const char *hdr_end = NULL;
-    for (const char *p = data; p + 3 < end; p++) {
-        if (p[0] == '\r' && p[1] == '\n' && p[2] == '\r' && p[3] == '\n') {
-            hdr_end = p;
-            break;
-        }
-    }
+    const char *hdr_end = find_hdr_end(data, end);
     if (hdr_end == NULL) {
         return ZQ_E_DISSECT_INCOMPLETE;
     }
@@ -153,54 +162,49 @@ static int http_parse(const char *data, size_t len, field_info_t *out) {
             trim(&name, &name_len);
             trim(&val, &val_len);
 
-            // if (0 == out->len[HTTP_HOST_ID] && case_eq(name, name_len, "host") == 0) {
-            //     out->pos[HTTP_HOST_ID] = val;
-            //     out->len[HTTP_HOST_ID] = val_len;
-            // } else if (0 == out->len[HTTP_USERAGENT_ID] &&
-            //            case_eq(name, name_len, "user-agent") == 0) {
-            //     out->pos[HTTP_USERAGENT_ID] = val;
-            //     out->len[HTTP_USERAGENT_ID] = val_len;
-            // }
-
-            switch (tolower(name[0])) {
+            char c0 = name[0];
+            if (c0 >= 'A' && c0 <= 'Z') {
+                c0 += 32;
+            }
+            switch (c0) {
             case 'h':
-                if (name_len == 4 && case_eq(name, name_len, "host") == 0) {
+                if (name_len == 4 && CASE_EQ(name, name_len, "host") == 0) {
                     out->pos[HTTP_HOST_ID] = val;
                     out->len[HTTP_HOST_ID] = val_len;
                 }
                 break;
             case 'u':
-                if (name_len == 10 && case_eq(name, name_len, "user-agent") == 0) {
+                if (name_len == 10 && CASE_EQ(name, name_len, "user-agent") == 0) {
                     out->pos[HTTP_USERAGENT_ID] = val;
                     out->len[HTTP_USERAGENT_ID] = val_len;
                 }
                 break;
             case 'c':
-                if (name_len == 12 && case_eq(name, name_len, "content-type") == 0) {
+                if (name_len == 12 && CASE_EQ(name, name_len, "content-type") == 0) {
                     out->pos[HTTP_CONTENTTYPE_ID] = val;
                     out->len[HTTP_CONTENTTYPE_ID] = val_len;
                 }
-                if (name_len == 14 && case_eq(name, name_len, "content-length") == 0) {
+                if (name_len == 14 && CASE_EQ(name, name_len, "content-length") == 0) {
                     out->pos[HTTP_CONTENTLENGTH_ID] = val;
                     out->len[HTTP_CONTENTLENGTH_ID] = val_len;
                 }
-                if (name_len == 6 && case_eq(name, name_len, "cookie") == 0) {
+                if (name_len == 6 && CASE_EQ(name, name_len, "cookie") == 0) {
                     out->pos[HTTP_COOKIE_ID] = val;
                     out->len[HTTP_COOKIE_ID] = val_len;
                 }
-                if (name_len == 10 && case_eq(name, name_len, "connection") == 0) {
+                if (name_len == 10 && CASE_EQ(name, name_len, "connection") == 0) {
                     out->pos[HTTP_CONNECTION_ID] = val;
                     out->len[HTTP_CONNECTION_ID] = val_len;
                 }
                 break;
             case 'r':
-                if (name_len == 7 && case_eq(name, name_len, "referer") == 0) {
+                if (name_len == 7 && CASE_EQ(name, name_len, "referer") == 0) {
                     out->pos[HTTP_REFERER_ID] = val;
                     out->len[HTTP_REFERER_ID] = val_len;
                 }
                 break;
             case 's':
-                if (name_len == 6 && case_eq(name, name_len, "server") == 0) {
+                if (name_len == 6 && CASE_EQ(name, name_len, "server") == 0) {
                     out->pos[HTTP_SERVER_ID] = val;
                     out->len[HTTP_SERVER_ID] = val_len;
                 }
@@ -219,9 +223,7 @@ static int init() { return 0; }
 
 static int run(const char *data, size_t data_len, uint32_t N, field_info_t *field_info) {
     uint32_t i;
-    // uint64_t start, stop, total = 0;
 
-    // start = rte_rdtsc();
     for (i = 0; i < N; i++) {
         reset_field_infos(field_info);
         http_parse(data, data_len, field_info);
@@ -229,9 +231,6 @@ static int run(const char *data, size_t data_len, uint32_t N, field_info_t *fiel
         print_field_infos(field_info);
 #endif
     }
-    // stop = rte_rdtsc();
-
-    // printf(FMT64 " cycles\n", stop - start);
 
     return 0;
 }
