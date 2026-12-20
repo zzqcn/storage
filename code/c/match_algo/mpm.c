@@ -46,7 +46,7 @@ static hs_database_t *compile_field_db(void) {
 
     for (i = 0; i < n; i++) {
         exps[i] = HTTPANCHOR_PATTERNS[i].regex;
-#ifdef DEBUG
+#ifdef MPM_DEBUG
         printf("compile anchor: %s\n", exps[i]);
 #endif
         flags[i] = HS_FLAG_CASELESS | HS_FLAG_DOTALL;
@@ -58,10 +58,8 @@ static hs_database_t *compile_field_db(void) {
         if (hs_err->expression < 0)
             fprintf(stderr, "compile httpAnchorDb failed: %s\n", hs_err->message);
         else
-            fprintf(stderr,
-                    "compile httpAnchorDb failed: pattern %s with error %s\n",
-                    exps[hs_err->expression],
-                    hs_err->message);
+            fprintf(stderr, "compile httpAnchorDb failed: pattern %s with error %s\n",
+                    exps[hs_err->expression], hs_err->message);
         hs_free_compile_error(hs_err);
         return NULL;
     }
@@ -78,7 +76,7 @@ static int http_cb(unsigned int id, unsigned long long from, unsigned long long 
     (void)from;
     (void)flags;
 
-#ifdef DEBUG
+#ifdef MPM_DEBUG
     printf("anchorCallback: match %s\n", ptn->regex);
 #else
     (void)id;

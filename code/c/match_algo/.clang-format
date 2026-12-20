@@ -12,16 +12,5 @@ AlignConsecutiveMacros:
   AcrossEmptyLines: false
   AcrossComments: true
 
-## 常量数组每行一项
-# 关键①：花括号按"块"缩进（内部缩进一级、右括号另起一行）
-# Cpp11BracedListStyle: false
-# 关键②：必须折行时，一个元素一行（clang-format 23 起建议写 PackArguments: {BinPack: OnePerLine}）
-# BinPackArguments: false
-# 关键③：元素 ≥20 个时默认会覆盖上面的设置回退成压缩，必须关掉
-# BinPackLongBracedList: false
-# AllowAllArgumentsOnNextLine: false # 不放宽"先把参数整体挪到下一行"的例外
-# AlignAfterOpenBracket: DontAlign   # 折行用块缩进，而不是对齐到 { 后面
-PackArguments: {BinPack: OnePerLine}
-
 # 结构体常量表直接对齐成列，更接近 “表格” 观感
 AlignArrayOfStructures: Left
