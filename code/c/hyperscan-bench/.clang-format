@@ -1,0 +1,16 @@
+# 打底 LLVM，覆盖缩进/列宽/指针/大括号为本项目风格。
+BasedOnStyle: LLVM
+
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+
+# 连续 #define：key 与 value 按列对齐
+AlignConsecutiveMacros:
+  Enabled: true
+  AcrossEmptyLines: false
+  AcrossComments: true
+
+# 结构体常量表直接对齐成列，更接近 “表格” 观感
+AlignArrayOfStructures: Left
