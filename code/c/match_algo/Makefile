@@ -62,7 +62,7 @@ llhttp_sse42.o: $(LLHTTP_DIR)/src/llhttp_sse42.c
 	$(CC) $(LLHTTP_CFLAGS) -msse4.2 -c $< -o $@
 
 picohttpparser.o: $(PICO_DIR)/picohttpparser.c
-	$(CC) $(PICO_CFLAGS) -c $< -o $@
+	$(CC) $(PICO_CFLAGS) -msse4.2 -c $< -o $@
 
 clean:
 	rm -rf $(OBJS) $(LLHTTP_OBJS) $(PICO_OBJS) $(TARGET)

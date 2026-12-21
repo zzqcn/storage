@@ -2,7 +2,9 @@
 
 > 来自 DeepSeek
 
-记录 HTTP 首部字段解析的性能对比（手写 `hand` vs Hyperscan `mpm`）与 `hand.c` 的优化过程。
+记录 HTTP 首部字段解析的性能对比（hand / mpm / l2http / pico）与 `hand.c` 的优化过程。
+
+> 注：第 8–11 节中 pico 为未启用 SSE4.2 的标量版本；启用 `-msse4.2` 后的重测见第 12 节。
 
 ## 1. 基准测试方法
 
@@ -242,3 +244,74 @@ pico 的特点：
 2. **减少每行两次 `memchr`**：改成一次扫描定位 `\r`/`:`，或像 pico 一样用 `token_char_map` 查表逐字节扫描。
 3. **pico 的 SSE4.2 潜力**：给 `picohttpparser.c` 加 `-msse4.2` 看看 `findchar_fast()` 能带来多少提升（本次未做）。
 4. 注意公平性：当前 hand 只提取 8 个字段、不解析 method/version，而 pico 完整解析了所有 header；hand 的结构优化空间主要是减少重复扫描，而不是“手写比库少做事”本身。
+
+## 12. pico 启用 SSE4.2 后重测（2026-12-21）
+
+### 12.1 构建确认
+
+- `Makefile` 现在给 pico 的编译命令加上了 `-msse4.2`：
+  `$(CC) $(PICO_CFLAGS) -msse4.2 -c $< -o $@`
+- 重新编译（`make clean` 后带 `LLHTTP_DIR=/home/zzq/pkg/llhttp PICO_DIR=/home/zzq/pkg/picohttpparser`）确认生效：
+  `objdump -d picohttpparser.o | grep -c pcmpestri` 从 **0 条**变成 **3 条**；
+  pico 的 `findchar_fast()` 现在走 `_mm_cmpestri` 的 SSE4.2 范围扫描路径。
+
+### 12.2 热缓存（单样本，N=1e6，warmup=200000，samples=5）
+
+pico 标量 → SSE4.2 的变化：
+
+| 样本 | pico 标量（第 8 节） | pico SSE4.2（本次） | 提升 |
+|---|---:|---:|---:|
+| http_small | 129.1 ns | 121.2 ns | 约 6% |
+| http.txt | 219.6 ns | 157.0 ns | 约 28% |
+| http_med | 361.9 ns | 310.6 ns | 约 14% |
+| http_large | 758.2 ns | 743.5 ns | 约 2% |
+| http_cap_req | 191.7 ns | 150.5 ns | 约 21% |
+| http_mime_req | 148.5 ns | 133.3 ns | 约 10% |
+| http_split_req | 175.3 ns | 139.0 ns | 约 21% |
+
+- 7 个样本简单平均：pico 从约 283.5 ns 降到 250.7 ns，**约快 11.5%**。
+- 与 hand 对比（同次热缓存测试，N=1e6）：除 `http.txt` 与 hand 基本持平（两次复测互有胜负，差 1–2 ns，属噪声）外，其余 6 个样本 pico 均快于 hand（例如 `http_small` 121.2 vs 125.1 ns、`http_med` 310.6 vs 341.5 ns、`http_split_req` 139.0 vs 146.1 ns）。
+- `http_large` 上 l2http 依然最快：335.0 ns；pico 为 743.5 ns、hand 为 776.7 ns。
+
+![pico SSE4.2 热缓存四解析器对比](bench_hot_pico_sse42.png)
+
+图中是 pico 启用 SSE4.2 后的热缓存对比（avg ns / 请求，越低越好）；橙线下划线为该样本最快。
+
+### 12.3 多文件轮转（7 个样本，无预热，不清缓存）
+
+条件：7 个样本轮转，N=1000000，`-w 0`，samples=5。
+
+| | mpm | hand | l2http | pico |
+|---|---:|---:|---:|---:|
+| 本次（pico SSE4.2） | 487.7 | 272.7 | 349.8 | **260.3** |
+| 第 10 节上次（pico 标量） | 503.8 | 272.7 | 348.4 | 293.7 |
+
+pico 从 293.7 ns 降到 260.3 ns（约快 11.4%），在该轮转混合负载下已经是最快；hand 基本不变（272.7 ns）。
+
+有预热参考（`-w 200000`，N=1e6）：mpm 477.2 / hand 261.5 / l2http 339.6 / pico 250.9 ns，与无预热结果基本一致。
+
+### 12.4 冷缓存（`-c` clflush，7 个样本轮转，N=200000，samples=5）
+
+本次对四种解析器各跑了 3 次冷缓存，结果稳定：
+
+| 解析器 | 第 10 节（pico 标量）冷缓存 | 本次（pico SSE4.2）冷缓存 |
+|---|---:|---:|
+| mpm | 689.5–734.6 ns | 686.4–717.3 ns |
+| hand | 594.1–606.7 ns | 563.5–629.0 ns |
+| l2http | 441.6–488.8 ns | 427.6–443.3 ns |
+| pico | 405.0–422.5 ns | 542.9–545.0 ns |
+
+- **pico 启用 SSE4.2 后，冷缓存反而从约 405–423 ns 退化到约 543–545 ns，慢了约 31%**（3 次独立运行均为 542.9–545.0 ns，现象稳定）。
+- 冷缓存排名变成：**l2http 最快（427.6–443.3 ns）< pico（542.9–545.0 ns）< hand（563.5–629.0 ns）< mpm（686.4–717.3 ns）**。之前标量 pico 是冷缓存第一。
+- 猜测与 SSE4.2 路径的 16 字节宽加载 / `pcmpestri` 延迟、以及冷数据下额外缓存行预取或流水线等待有关；具体原因需要 `perf stat` 等硬件计数器确认。但“SSE4.2 对热缓存有利、对这份冷数据反而退化”的实测结果是稳定的。
+- 因此如果冷数据场景更接近实际负载，标量版 pico 反而更合适（它曾在冷缓存以 405–423 ns 排第一）；如果热缓存或混合负载为主，则 `-msse4.2` 的 pico 更好。
+
+![pico SSE4.2 多文件轮转、无预热与冷缓存对比](bench_cold_pico_sse42.png)
+
+图中包含无预热轮转、有预热参考和三次 `-c` 冷缓存（clflush）结果；橙线下划线为每组最快。
+
+### 12.5 小结
+
+- `-msse4.2` 让 pico 的热缓存性能明显提升（平均约 11.5%，个别样本 20% 以上）；多文件轮转、无预热不清缓存的混合场景也快了约 11.4%，并超过了 hand。
+- 但冷缓存（`-c`）下 pico SSE4.2 明显退化（约 +31%），排名从第一变成第二（l2http 第一）。
+- 这再次说明：是否启用 SIMD、以及热缓存结果，不能简单外推到冷数据场景；需要按实际流量特征分别评估。
