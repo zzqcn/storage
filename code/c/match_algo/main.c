@@ -9,15 +9,15 @@
 #include <unistd.h>
 
 extern match_algo_t mpm_algo;
-// extern match_algo_t normal_lite_algo;
 extern match_algo_t hand_algo;
 extern match_algo_t l2http_algo;
+extern match_algo_t pico_algo;
 
 const match_algo_t *g_algos[] = {
     &mpm_algo,
-    // &normal_lite_algo,
     &hand_algo,
     &l2http_algo,
+    &pico_algo,
 };
 #define ALGO_COUNT (sizeof(g_algos) / sizeof(g_algos[0]))
 
@@ -240,10 +240,5 @@ int main(int argc, char **argv) {
     return 0;
 
 fail:
-    // if (field_info != NULL)
-    //     free(field_info);
-    // if(data != NULL)
-    //     free(data);
-    // fclose(file);
     return EXIT_FAILURE;
 }

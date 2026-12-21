@@ -105,6 +105,103 @@ typedef struct field_info {
     // size_t header_len;    /* 整段 header 字节数（供消费） */
 } field_info_t;
 
+void *zq_alloc(size_t size);
+void zq_free(void *ptr);
+
+/* 大小写不敏感比较（已知名全小写）；相等返回 0 */
+static inline int name_eq(const char *a, size_t alen, const char *b, size_t blen) {
+    size_t i;
+    if (alen != blen)
+        return 1;
+    for (i = 0; i < alen; i++) {
+        char c = a[i];
+        if (c >= 'A' && c <= 'Z')
+            c += 32;
+        if (c != b[i])
+            return 1;
+    }
+    return 0;
+}
+#define NAME_EQ(a, alen, str) name_eq((a), (alen), (str), sizeof(str) - 1)
+
+static inline int match_header(const char *name, size_t name_len) {
+    switch (name_len) {
+    case 4:
+        if (0 == NAME_EQ(name, name_len, "host"))
+            return HTTP_HOST_ID;
+        break;
+    case 6:
+        if (0 == NAME_EQ(name, name_len, "server"))
+            return HTTP_SERVER_ID;
+        if (0 == NAME_EQ(name, name_len, "cookie"))
+            return HTTP_COOKIE_ID;
+        break;
+    case 7:
+        if (0 == NAME_EQ(name, name_len, "referer"))
+            return HTTP_REFERER_ID;
+        break;
+    case 10:
+        if (0 == NAME_EQ(name, name_len, "user-agent"))
+            return HTTP_USERAGENT_ID;
+        if (0 == NAME_EQ(name, name_len, "connection"))
+            return HTTP_CONNECTION_ID;
+        break;
+    case 12:
+        if (0 == NAME_EQ(name, name_len, "content-type"))
+            return HTTP_CONTENTTYPE_ID;
+        break;
+    case 14:
+        if (0 == NAME_EQ(name, name_len, "content-length"))
+            return HTTP_CONTENTLENGTH_ID;
+        break;
+    default:
+        break;
+    }
+
+    return -1;
+}
+
+/* 首字节 + 长度分派；返回 field id，未命中返回 -1 */
+static inline int match_header2(const char *name, size_t name_len) {
+    int c0;
+    if (name_len == 0)
+        return -1;
+    c0 = (unsigned char)name[0];
+    if (c0 >= 'A' && c0 <= 'Z')
+        c0 += 32;
+    switch (c0) {
+    case 'h':
+        if (name_len == 4 && NAME_EQ(name, name_len, "host") == 0)
+            return HTTP_HOST_ID;
+        break;
+    case 'u':
+        if (name_len == 10 && NAME_EQ(name, name_len, "user-agent") == 0)
+            return HTTP_USERAGENT_ID;
+        break;
+    case 'c':
+        if (name_len == 12 && NAME_EQ(name, name_len, "content-type") == 0)
+            return HTTP_CONTENTTYPE_ID;
+        if (name_len == 14 && NAME_EQ(name, name_len, "content-length") == 0)
+            return HTTP_CONTENTLENGTH_ID;
+        if (name_len == 6 && NAME_EQ(name, name_len, "cookie") == 0)
+            return HTTP_COOKIE_ID;
+        if (name_len == 10 && NAME_EQ(name, name_len, "connection") == 0)
+            return HTTP_CONNECTION_ID;
+        break;
+    case 'r':
+        if (name_len == 7 && NAME_EQ(name, name_len, "referer") == 0)
+            return HTTP_REFERER_ID;
+        break;
+    case 's':
+        if (name_len == 6 && NAME_EQ(name, name_len, "server") == 0)
+            return HTTP_SERVER_ID;
+        break;
+    default:
+        break;
+    }
+    return -1;
+}
+
 static inline void reset_field_infos(field_info_t *p) {
     int i;
     for (i = 0; i < HTTP_FIELD_MAX; i++)
@@ -118,9 +215,6 @@ static inline void print_field_infos(field_info_t *p) {
             printf("%18s(%2u): '%.*s'\n", field_names[i], i, p->len[i], p->pos[i]);
     }
 }
-
-void *zq_alloc(size_t size);
-void zq_free(void *ptr);
 
 typedef struct match_algo {
     const char *name;

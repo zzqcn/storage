@@ -9,27 +9,6 @@
 #define ZQ_E_DISSECT_INVALID    (-12001) /* 参数无效 */
 #define ZQ_E_DISSECT_INCOMPLETE (-12002) /* 数据不足，需更多字节 */
 
-/* 大小写不敏感比较（已知名全小写，blen 用编译期常量传入）；相等返回 0 */
-static int case_eq(const char *a, size_t alen, const char *b, size_t blen) {
-    size_t i;
-    if (alen != blen) {
-        return 1;
-    }
-    for (i = 0; i < alen; i++) {
-        char c = a[i];
-        if (c >= 'A' && c <= 'Z') {
-            c += 32;
-        }
-        if (c != b[i]) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* 编译期用 sizeof 算长度，避免运行时 strlen */
-#define CASE_EQ(a, alen, str) case_eq((a), (alen), (str), sizeof(str) - 1)
-
 /* 找 \r\n，返回指向 \r 的指针；未找到返回 end */
 static const char *find_crlf(const char *p, const char *end) {
     const char *r = memchr(p, '\r', (size_t)(end - p));
@@ -155,6 +134,7 @@ static int http_parse(const char *data, size_t len, field_info_t *out) {
         }
         const char *colon = memchr(p, ':', (size_t)(crlf - p));
         if (colon != NULL) {
+            int fid;
             const char *name = p;
             size_t name_len = (size_t)(colon - p);
             const char *val = colon + 1;
@@ -162,54 +142,13 @@ static int http_parse(const char *data, size_t len, field_info_t *out) {
             trim(&name, &name_len);
             trim(&val, &val_len);
 
-            char c0 = name[0];
-            if (c0 >= 'A' && c0 <= 'Z') {
-                c0 += 32;
-            }
-            switch (c0) {
-            case 'h':
-                if (name_len == 4 && CASE_EQ(name, name_len, "host") == 0) {
-                    out->pos[HTTP_HOST_ID] = val;
-                    out->len[HTTP_HOST_ID] = val_len;
-                }
-                break;
-            case 'u':
-                if (name_len == 10 && CASE_EQ(name, name_len, "user-agent") == 0) {
-                    out->pos[HTTP_USERAGENT_ID] = val;
-                    out->len[HTTP_USERAGENT_ID] = val_len;
-                }
-                break;
-            case 'c':
-                if (name_len == 12 && CASE_EQ(name, name_len, "content-type") == 0) {
-                    out->pos[HTTP_CONTENTTYPE_ID] = val;
-                    out->len[HTTP_CONTENTTYPE_ID] = val_len;
-                }
-                if (name_len == 14 && CASE_EQ(name, name_len, "content-length") == 0) {
-                    out->pos[HTTP_CONTENTLENGTH_ID] = val;
-                    out->len[HTTP_CONTENTLENGTH_ID] = val_len;
-                }
-                if (name_len == 6 && CASE_EQ(name, name_len, "cookie") == 0) {
-                    out->pos[HTTP_COOKIE_ID] = val;
-                    out->len[HTTP_COOKIE_ID] = val_len;
-                }
-                if (name_len == 10 && CASE_EQ(name, name_len, "connection") == 0) {
-                    out->pos[HTTP_CONNECTION_ID] = val;
-                    out->len[HTTP_CONNECTION_ID] = val_len;
-                }
-                break;
-            case 'r':
-                if (name_len == 7 && CASE_EQ(name, name_len, "referer") == 0) {
-                    out->pos[HTTP_REFERER_ID] = val;
-                    out->len[HTTP_REFERER_ID] = val_len;
-                }
-                break;
-            case 's':
-                if (name_len == 6 && CASE_EQ(name, name_len, "server") == 0) {
-                    out->pos[HTTP_SERVER_ID] = val;
-                    out->len[HTTP_SERVER_ID] = val_len;
-                }
-                break;
-                /* ... */
+            fid = match_header(name, name_len);
+#if 0
+            fid = match_header2(name, name_len);
+#endif
+            if (fid >= 0) {
+                out->pos[fid] = val;
+                out->len[fid] = val_len;
             }
         }
         p = crlf + 2;

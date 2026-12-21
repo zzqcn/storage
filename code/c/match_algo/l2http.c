@@ -16,63 +16,6 @@ static llhttp_t g_parser;
 static llhttp_settings_t g_settings;
 static l2http_ctx_t g_ctx;
 
-/* 大小写不敏感比较（已知名全小写）；相等返回 0 */
-static int name_eq(const char *a, size_t alen, const char *b, size_t blen) {
-    size_t i;
-    if (alen != blen)
-        return 1;
-    for (i = 0; i < alen; i++) {
-        char c = a[i];
-        if (c >= 'A' && c <= 'Z')
-            c += 32;
-        if (c != b[i])
-            return 1;
-    }
-    return 0;
-}
-#define NAME_EQ(a, alen, str) name_eq((a), (alen), (str), sizeof(str) - 1)
-
-/* 首字节 + 长度分派；返回 field id，未命中返回 -1 */
-static int match_header(const char *name, size_t name_len) {
-    int c0;
-    if (name_len == 0)
-        return -1;
-    c0 = (unsigned char)name[0];
-    if (c0 >= 'A' && c0 <= 'Z')
-        c0 += 32;
-    switch (c0) {
-    case 'h':
-        if (name_len == 4 && NAME_EQ(name, name_len, "host") == 0)
-            return HTTP_HOST_ID;
-        break;
-    case 'u':
-        if (name_len == 10 && NAME_EQ(name, name_len, "user-agent") == 0)
-            return HTTP_USERAGENT_ID;
-        break;
-    case 'c':
-        if (name_len == 12 && NAME_EQ(name, name_len, "content-type") == 0)
-            return HTTP_CONTENTTYPE_ID;
-        if (name_len == 14 && NAME_EQ(name, name_len, "content-length") == 0)
-            return HTTP_CONTENTLENGTH_ID;
-        if (name_len == 6 && NAME_EQ(name, name_len, "cookie") == 0)
-            return HTTP_COOKIE_ID;
-        if (name_len == 10 && NAME_EQ(name, name_len, "connection") == 0)
-            return HTTP_CONNECTION_ID;
-        break;
-    case 'r':
-        if (name_len == 7 && NAME_EQ(name, name_len, "referer") == 0)
-            return HTTP_REFERER_ID;
-        break;
-    case 's':
-        if (name_len == 6 && NAME_EQ(name, name_len, "server") == 0)
-            return HTTP_SERVER_ID;
-        break;
-    default:
-        break;
-    }
-    return -1;
-}
-
 static int on_url(llhttp_t *parser, const char *at, size_t length) {
     (void)parser;
     g_ctx.field_info->pos[HTTP_URI_ID] = at;
@@ -104,6 +47,9 @@ static int on_header_value(llhttp_t *parser, const char *at, size_t length) {
     }
 
     fid = match_header(g_ctx.name, g_ctx.name_len);
+#if 0
+    fid = match_header2(g_ctx.name, g_ctx.name_len);
+#endif
     if (fid >= 0) {
         g_ctx.field_info->pos[fid] = v;
         g_ctx.field_info->len[fid] = (int)vl;
