@@ -133,3 +133,112 @@
 按样本头数加权：`match_header` 约 **2.98 ns/头**，`match_header2` 约 **3.33 ns/头**；**match_header 整体约快 11%**。
 
 原因：`match_header2` 多了 `name_len == 0` 判断、读取 `name[0]`、大小写转换和首字符 switch，`case 'c'` 下还要串行判断 4 个长度；`match_header` 直接对长度做 switch，命中哪个长度就直接比较对应名字，且 `http_large` 里 40 个长度各异的 padding 头大多直接走 default。**结论：保持默认使用 `match_header`。**
+
+## 10. 多文件轮转、无预热与冷缓存（2026-12-21）
+
+### 10.1 新增命令行用法
+
+- `-f <file>` 可以重复指定多个；指定多个时，**每次只解析 1 个请求**，按文件顺序轮流使用样本（round-robin）。此时 `-n` 是总解析次数。
+- `-c`：冷缓存模式。每次解析前用 `clflush` 把当前样本占用的数据缓存行（按 64 B 步进）逐行清掉，再 `mfence`，然后才开始计时解析。用于模拟“这次请求的数据不在 CPU cache 中”。
+- `-w 0`：关闭预热。单文件且不带 `-c` 时保持原来的计时路径，结果与第 8 节可比。
+
+### 10.2 测试设置
+
+- 7 个样本全部参与轮转，顺序：`http_small`、`http.txt`、`http_med`、`http_large`、`http_cap_req`、`http_mime_req`、`http_split_req`，合计约 4 KB。
+- 无预热轮转：`./match -a <algo> -f ...（重复 7 次） -n 1000000 -w 0 -s 5`
+- 有预热参考：同上，但 `-w 200000`
+- 冷缓存：`./match -a <algo> -f ...（重复 7 次） -n 200000 -w 0 -s 5 -c`
+- `-c` 的耗时只统计解析本身：`clflush` 在计时区间之外；逐个解析计时带来的 `clock_gettime` 开销已用一段空计时循环测出并从结果中减去。
+
+### 10.3 结果（avg 单次耗时，ns / 请求，越低越好）
+
+| 模式 | mpm | hand | l2http | pico |
+|---|---:|---:|---:|---:|
+| 7 样本轮转，无预热，不清缓存 | 503.8 | **272.7** | 348.4 | 293.7 |
+| 7 样本轮转，有预热参考（`-w 200000`） | 489.7 | **271.0** | 354.5 | 296.5 |
+| 7 样本轮转，无预热 + `-c` 冷缓存（第 1 次） | 689.5 | 594.1 | 441.6 | **405.0** |
+| 7 样本轮转，无预热 + `-c` 冷缓存（第 2 次） | 734.6 | 606.7 | 488.8 | **422.5** |
+
+![多文件轮转、无预热与冷缓存对比](bench_cold_compare.png)
+
+图中是 avg 单次耗时（ns / 请求，越低越好）；橙线下划线标出每组的解析器第一名。无预热与有预热几乎一致，冷缓存两次运行的耗时从低到高均为 pico < l2http < hand < mpm。
+
+### 10.4 结论
+
+- **仅靠“每次换一个样本 + 关掉预热”并不能测出冷缓存效果**：无预热与有预热参考的差距只有约 0–3%，基本是噪声。7 个样本合起来才约 4 KB，轮转一轮后就全部进入 L1/L2，之后自然就是热缓存。
+- **加了 `-c` 每次清数据缓存行后，排名发生了变化**：`pico` 最快（405–423 ns），`l2http` 次之（442–489 ns），`hand`（594–607 ns）和 `mpm`（690–735 ns）更慢。相对各自的无预热结果，`hand` 慢了约 2.2 倍，而 `pico` / `l2http` / `mpm` 慢约 1.3–1.5 倍。
+- 这说明第 8 节的热缓存排名（hand 最快）不能直接代表数据冷时的表现；如果关注冷数据场景，应参考 `-c` 的结果。不过 `-c` 只清了解析器输入缓冲的缓存行，没有模拟真实网络里的协议栈拷贝、并发、分支预测差异和中断等，因此这是一个“解析器读冷数据”的近似参考。
+
+## 11. hand 与 pico / llhttp 差距分析（2026-12-21）
+
+### 11.1 pico 当前没有启用 SSE4.2
+
+- `Makefile` 中 `PICO_CFLAGS = $(OPT) $(PICO_INC)`，没有 `-msse4.2`。
+- GCC 在 x86-64 下默认只定义 `__SSE2__`，不定义 `__SSE4_2__`；pico 源码中 `findchar_fast()` 的 `__SSE4_2__` 分支（`_mm_cmpestri`）因此被编译掉。
+- 用 `objdump -d picohttpparser.o | grep pcmpestri` 检查为 **0 条**。所以第 8、10 节的 pico 成绩是**纯标量路径**跑出来的，不是 SIMD。
+- pico 源码本身支持可选的 SSE4.2 扫描：如果给 `PICO_CFLAGS` 加上 `-msse4.2`，`findchar_fast()` 的 `pcmpestri` 范围扫描会启用，理论上还能再快一些（本次未测试）。
+
+### 11.2 hand 与 pico 的代码结构对比
+
+| 阶段 | hand | pico |
+|---|---|---|
+| header 边界 | `find_hdr_end()` 先在整块缓冲上用 `memchr('\r')` 逐行找 `\r\n\r\n` | 不预扫描；`parse_headers()` 解析到空行自然结束 |
+| 请求行 | `find_crlf()` 扫一次取整行指针，不解析 method/version | `parse_token(method)` → `ADVANCE_TOKEN(path)` → `parse_http_version()` |
+| 每行边界 | `find_crlf(p, hdr_end+2)`：每行一次 `memchr('\r')` | 标量顺序循环，直到 `\r\n` |
+| header 名 | 每行再 `memchr(':')` 找冒号，然后 `trim()` + `match_header()` | `parse_token()`：逐字节查 `token_char_map` 表，遇到 `:` 停 |
+| header 值 | `memchr` 得到起点/终点，`trim()` 后只保存关心的字段 | `get_token_to_eol()`：逐字节检查 printable ASCII，循环手动展开 8 次；去尾部空格；结果写入 `phr_header[]` |
+| 字段匹配 | 每行直接调用一次 `match_header()` | 先把所有 header 写进数组，再由 `pico.c` 遍历数组调用 `match_header()` |
+
+hand 的流程本质上是：
+
+```c
+hdr_end = find_hdr_end(data, end);   /* 全量找边界 */
+line_end = find_crlf(data, end);     /* 请求行再扫一次 */
+while (p < hdr_end) {
+    crlf = find_crlf(p, hdr_end + 2); /* 每行 memchr('\r') */
+    colon = memchr(p, ':', crlf - p); /* 每行 memchr(':') */
+    trim(...);
+    match_header(name, name_len);
+}
+```
+
+`http_large` 的 52 行大约要做 **150+ 次 `memchr`/扫描调用**。`memchr` 本身是 SIMD，热缓存下很快，但每次调用都有函数调用、参数准备和短行上的固定开销。
+
+pico 的特点：
+
+1. **单遍**：没有“先找完整 header 结束位置”的预扫描，边界和字段解析在同一个顺序循环里完成；
+2. **无 `memchr` 调用开销**：用 256 字节 `token_char_map` 查表 + 手动展开的 printable ASCII 检查；
+3. **零拷贝**：只记录 `name/value` 指针和长度到 `phr_header[]`，再在 `pico.c` 里调用 `match_header()`；
+4. **顺序、分支规整**：每个字节基本只访问一次，循环紧凑。
+
+所以热缓存下 pico 并不一定比 hand 快：第 8 节中 hand 在 7 个样本里赢了 6 个（`http_small` 123.7 vs 129.1 ns、`http_med` 345.3 vs 361.9 ns），只有 `http_large` 上 pico 略快（794.0 vs 758.2 ns）。pico 是“单遍实现得很紧”，加上完整解析了 method/path/version 和所有 header，仍能做到接近 hand。
+
+### 11.3 冷缓存下 pico 反超的原因
+
+第 10 节冷缓存（`-c`）结果：
+
+| 解析器 | 无预热（不清缓存） | 冷缓存 | 变慢倍数 |
+|---|---:|---:|---:|
+| hand | 272.7 ns | 594.1 ns | ~2.2× |
+| pico | 293.7 ns | 405.0 ns | ~1.4× |
+| l2http | 348.4 ns | 441.6 ns | ~1.3× |
+| mpm | 503.8 ns | 689.5 ns | ~1.4× |
+
+- 热缓存时多次扫描数据都命中 L1/L2，hand 的多遍扫描并不吃亏；
+- 冷数据时，hand 的 `find_hdr_end()` **先把整个 header 扫一遍**（产生大量 cold cache miss），真正解析时还要再逐行扫；
+- pico 在第一次顺序读取数据时顺便完成解析，读取和解析合并；顺序访问模式也更利于硬件预取；
+- 因此冷数据放大了 hand “先全量预扫描 + 逐行再扫”的结构成本。具体每条指令的贡献仍可用 `perf stat` 的 cache-miss/指令数进一步确认。
+
+### 11.4 llhttp（l2http）的对比
+
+- llhttp 是生成式完整状态机，启用 `LLHTTP_SSE42_DISPATCH` + `llhttp_sse42.c`（`-msse4.2`），运行时走 SSE4.2 span 扫描路径；
+- 热缓存下小/中首部因为完整状态机和回调的固定开销，比 hand 慢约 1.6–2.2 倍；
+- `http_large`（1399 B、52 个头）上 llhttp 的 SSE4.2 span 扫描优势明显：340.2 ns，低于 hand 的 794.0 ns 和 pico 的 758.2 ns；
+- 冷缓存下 l2http 为 441.6–488.8 ns，排第二（pico 405–423 ns 第一），hand 594–607 ns、mpm 689–735 ns。
+
+### 11.5 hand 可以继续优化的方向
+
+1. **去掉 `find_hdr_end()` 的预扫描**：直接逐行解析，遇到空行（`crlf == p`）就结束。这样 hand 也能变成单遍扫描，减少一整遍全缓冲遍历，冷缓存下收益更明显。
+2. **减少每行两次 `memchr`**：改成一次扫描定位 `\r`/`:`，或像 pico 一样用 `token_char_map` 查表逐字节扫描。
+3. **pico 的 SSE4.2 潜力**：给 `picohttpparser.c` 加 `-msse4.2` 看看 `findchar_fast()` 能带来多少提升（本次未做）。
+4. 注意公平性：当前 hand 只提取 8 个字段、不解析 method/version，而 pico 完整解析了所有 header；hand 的结构优化空间主要是减少重复扫描，而不是“手写比库少做事”本身。
