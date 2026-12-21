@@ -12,20 +12,15 @@
 #include <x86intrin.h>
 #endif
 
-extern match_algo_t mpm_algo;
-extern match_algo_t hand_algo;
-extern match_algo_t handv2_algo;    // 一开始不找\r\n\r\n
-extern match_algo_t handv3_algo;    // v2+sse
-extern match_algo_t l2http_algo;
-extern match_algo_t pico_algo;
+extern parse_algo_t mpm_algo;
+extern parse_algo_t hand_algo;
+extern parse_algo_t handv2_algo; // 一开始不找\r\n\r\n
+extern parse_algo_t handv3_algo; // v2+sse
+extern parse_algo_t l2http_algo;
+extern parse_algo_t pico_algo;
 
-const match_algo_t *g_algos[] = {
-    &mpm_algo,
-    &hand_algo,
-    &handv2_algo,
-    &handv3_algo,
-    &l2http_algo,
-    &pico_algo,
+const parse_algo_t *g_algos[] = {
+    &mpm_algo, &hand_algo, &handv2_algo, &handv3_algo, &l2http_algo, &pico_algo,
 };
 #define ALGO_COUNT (sizeof(g_algos) / sizeof(g_algos[0]))
 
@@ -35,7 +30,7 @@ const match_algo_t *g_algos[] = {
 #define DEFAULT_SAMPLES 5
 #define MAX_FILES       32
 
-static const char *g_progname = "match";
+static const char *g_progname = "bench";
 
 void *zq_alloc(size_t size) {
     /* 坑：aligned_alloc 要求 size 是 16 的整数倍，否则返回 NULL */
@@ -183,7 +178,7 @@ int main(int argc, char **argv) {
     int ret, s, i;
     char *datas[MAX_FILES] = {0};
     size_t lengths[MAX_FILES] = {0};
-    const match_algo_t *algo = NULL;
+    const parse_algo_t *algo = NULL;
     field_info_t *field_info = NULL;
     uint64_t start, stop, best, sum;
     uint32_t N;
@@ -192,7 +187,9 @@ int main(int argc, char **argv) {
 
     while ((opt = getopt(argc, argv, "a:f:n:w:s:lhc")) != -1) {
         switch (opt) {
-        case 'a': algo_arg = optarg; break;
+        case 'a':
+            algo_arg = optarg;
+            break;
         case 'f':
             if (file_count >= MAX_FILES) {
                 fprintf(stderr, "too many -f files (max %d)\n", MAX_FILES);
@@ -200,12 +197,24 @@ int main(int argc, char **argv) {
             }
             filenames[file_count++] = optarg;
             break;
-        case 'n': loop = strtol(optarg, NULL, 10); break;
-        case 'w': warmup = strtol(optarg, NULL, 10); break;
-        case 's': samples = (int)strtol(optarg, NULL, 10); break;
-        case 'c': cold = 1; break;
-        case 'l': list_algos(); return 0;
-        case 'h': usage(stdout); return 0;
+        case 'n':
+            loop = strtol(optarg, NULL, 10);
+            break;
+        case 'w':
+            warmup = strtol(optarg, NULL, 10);
+            break;
+        case 's':
+            samples = (int)strtol(optarg, NULL, 10);
+            break;
+        case 'c':
+            cold = 1;
+            break;
+        case 'l':
+            list_algos();
+            return 0;
+        case 'h':
+            usage(stdout);
+            return 0;
         default:
             usage(stderr);
             return -1;
@@ -257,12 +266,6 @@ int main(int argc, char **argv) {
         goto fail;
     }
 
-    ret = hs_set_allocator(zq_alloc, zq_free);
-    if (ret != HS_SUCCESS) {
-        fprintf(stderr, "hs_set_allocator failed\n");
-        goto fail;
-    }
-
     ret = algo->init();
     if (ret != 0) {
         fprintf(stderr, "algo %s init failed\n", algo->name);
@@ -272,8 +275,8 @@ int main(int argc, char **argv) {
     /* 原来的单文件、非冷缓存模式：一次 run() 内部循环 N 次（保留与旧结果可比） */
     if (file_count == 1 && !cold) {
         if (warmup > 0) {
-            ret = algo->run(datas[0], lengths[0],
-                            (uint32_t)(warmup < loop ? warmup : loop), field_info);
+            ret = algo->run(datas[0], lengths[0], (uint32_t)(warmup < loop ? warmup : loop),
+                            field_info);
             if (ret != 0) {
                 fprintf(stderr, "warmup run failed\n");
                 goto fail;
@@ -303,8 +306,8 @@ int main(int argc, char **argv) {
         double thr_mib = (double)lengths[0] * (double)N / avg_s / (1024.0 * 1024.0);
 
         printf("%-6s %-16s N=%u samples=%d\n", algo->name, filenames[0], N, samples);
-        printf("  best=%.1f ns  avg=%.1f ns  rate=%.2f M/s  throughput=%.2f MiB/s\n",
-               best_ns, avg_ns, rate_m, thr_mib);
+        printf("  best=%.1f ns  avg=%.1f ns  rate=%.2f M/s  throughput=%.2f MiB/s\n", best_ns,
+               avg_ns, rate_m, thr_mib);
         for (i = 0; i < file_count; i++)
             free(datas[i]);
         free(field_info);
@@ -394,8 +397,8 @@ int main(int argc, char **argv) {
 
             printf("%-6s %-16s N=%u samples=%d%s%s\n", algo->name, label, N, samples,
                    file_count > 1 ? " round-robin" : "", cold ? " cold=clflush" : "");
-            printf("  best=%.1f ns  avg=%.1f ns  rate=%.2f M/s  throughput=%.2f MiB/s\n",
-                   best_ns, avg_ns, rate_m, thr_mib);
+            printf("  best=%.1f ns  avg=%.1f ns  rate=%.2f M/s  throughput=%.2f MiB/s\n", best_ns,
+                   avg_ns, rate_m, thr_mib);
         }
     }
 

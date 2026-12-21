@@ -52,7 +52,7 @@ static int run(const char *data, size_t data_len, uint32_t N, field_info_t *out)
     return 0;
 }
 
-match_algo_t pico_algo = {
+parse_algo_t pico_algo = {
     .name = "pico",
     .init = init,
     .run = run,

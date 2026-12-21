@@ -1,6 +1,6 @@
 #include "common.h"
 
-static hs_database_t *g_anchorDb = NULL;
+static hs_database_t *g_database = NULL;
 static hs_scratch_t *g_scratch = NULL;
 
 typedef struct match_ctx {
@@ -8,8 +8,6 @@ typedef struct match_ctx {
     const char *data;
     uint32_t data_len;
     int fid;
-    // int isHttp;
-    // size_t splitOffset;
 } match_ctx_t;
 
 enum PatternType { PTN_ANCHOR, PTN_NEWLINE, PTN_HTTPEND };
@@ -20,7 +18,7 @@ typedef struct field_ptn {
     int fid;
 } field_ptn_t;
 
-static const field_ptn_t HTTPANCHOR_PATTERNS[] = {
+static const field_ptn_t HTTP_PATTERNS[] = {
     {HTTP_USERAGENT_STR,     PTN_ANCHOR,  1 },
     {HTTP_CONTENTTYPE_STR,   PTN_ANCHOR,  2 },
     {HTTP_HOST_STR,          PTN_ANCHOR,  4 },
@@ -42,12 +40,12 @@ static hs_database_t *compile_field_db(void) {
     uint32_t ids[16];
     int ret;
 
-    n = sizeof(HTTPANCHOR_PATTERNS) / sizeof(HTTPANCHOR_PATTERNS[0]);
+    n = sizeof(HTTP_PATTERNS) / sizeof(HTTP_PATTERNS[0]);
 
     for (i = 0; i < n; i++) {
-        exps[i] = HTTPANCHOR_PATTERNS[i].regex;
+        exps[i] = HTTP_PATTERNS[i].regex;
 #ifdef MPM_DEBUG
-        printf("compile anchor: %s\n", exps[i]);
+        printf("compile : %s\n", exps[i]);
 #endif
         flags[i] = HS_FLAG_CASELESS | HS_FLAG_DOTALL;
         ids[i] = i;
@@ -56,10 +54,10 @@ static hs_database_t *compile_field_db(void) {
     ret = hs_compile_multi(exps, flags, ids, n, HS_MODE_BLOCK, NULL, &db, &hs_err);
     if (ret != HS_SUCCESS) {
         if (hs_err->expression < 0)
-            fprintf(stderr, "compile httpAnchorDb failed: %s\n", hs_err->message);
+            fprintf(stderr, "compile failed: %s\n", hs_err->message);
         else
-            fprintf(stderr, "compile httpAnchorDb failed: pattern %s with error %s\n",
-                    exps[hs_err->expression], hs_err->message);
+            fprintf(stderr, "compile failed: pattern %s with error %s\n", exps[hs_err->expression],
+                    hs_err->message);
         hs_free_compile_error(hs_err);
         return NULL;
     }
@@ -71,13 +69,13 @@ static int http_cb(unsigned int id, unsigned long long from, unsigned long long 
                    unsigned int flags, void *ctx) {
     match_ctx_t *p = (match_ctx_t *)ctx;
     field_info_t *http = p->field_info;
-    const field_ptn_t *ptn = &HTTPANCHOR_PATTERNS[id];
+    const field_ptn_t *ptn = &HTTP_PATTERNS[id];
 
     (void)from;
     (void)flags;
 
 #ifdef MPM_DEBUG
-    printf("anchorCallback: match %s\n", ptn->regex);
+    printf("match %s\n", ptn->regex);
 #else
     (void)id;
 #endif
@@ -133,7 +131,7 @@ static int parse(const char *data, uint32_t data_len, field_info_t *field_info) 
     ctx.fid = 0;
     field_info->pos[0] = data;
 
-    ret = hs_scan(g_anchorDb, data, data_len, 0, g_scratch, http_cb, &ctx);
+    ret = hs_scan(g_database, data, data_len, 0, g_scratch, http_cb, &ctx);
     if (ret != HS_SUCCESS && ret != HS_SCAN_TERMINATED)
         return ret;
 
@@ -143,10 +141,16 @@ static int parse(const char *data, uint32_t data_len, field_info_t *field_info) 
 static int init() {
     int ret;
 
-    g_anchorDb = compile_field_db();
-    if (g_anchorDb == NULL)
+    ret = hs_set_allocator(zq_alloc, zq_free);
+    if (ret != HS_SUCCESS) {
+        fprintf(stderr, "hs_set_allocator failed\n");
         goto fail;
-    ret = hs_alloc_scratch(g_anchorDb, &g_scratch);
+    }
+
+    g_database = compile_field_db();
+    if (g_database == NULL)
+        goto fail;
+    ret = hs_alloc_scratch(g_database, &g_scratch);
     if (ret != HS_SUCCESS)
         goto fail;
 
@@ -170,7 +174,7 @@ static int run(const char *data, size_t data_len, uint32_t N, field_info_t *fiel
     return 0;
 }
 
-match_algo_t mpm_algo = {
+parse_algo_t mpm_algo = {
     .name = "mpm",
     .init = init,
     .run = run,

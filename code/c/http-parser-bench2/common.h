@@ -216,11 +216,11 @@ static inline void print_field_infos(field_info_t *p) {
     }
 }
 
-typedef struct match_algo {
+typedef struct parse_algo {
     const char *name;
     int (*init)(void);
     int (*run)(const char *data, size_t data_len, uint32_t N, field_info_t *field_info);
-} match_algo_t;
+} parse_algo_t;
 
 #ifdef __cplusplus
 }

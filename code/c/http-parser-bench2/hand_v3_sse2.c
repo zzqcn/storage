@@ -50,8 +50,7 @@ static const char *find_line_sse2(const char *p, const char *end, const char **c
     while (end - p >= 16) {
         __m128i v = _mm_loadu_si128((const __m128i *)p);
         unsigned mask = (unsigned)_mm_movemask_epi8(
-            _mm_or_si128(_mm_cmpeq_epi8(v, v_colon),
-                         _mm_cmpeq_epi8(v, v_cr)));
+            _mm_or_si128(_mm_cmpeq_epi8(v, v_colon), _mm_cmpeq_epi8(v, v_cr)));
         while (mask) {
             int k = __builtin_ctz(mask);
             const char *q = p + k;
@@ -147,7 +146,7 @@ static int run(const char *data, size_t data_len, uint32_t N, field_info_t *fiel
     return 0;
 }
 
-match_algo_t handv3_algo = {
+parse_algo_t handv3_algo = {
     .name = "handv3",
     .init = init,
     .run = run,

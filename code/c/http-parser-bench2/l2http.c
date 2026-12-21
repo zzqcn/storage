@@ -88,7 +88,7 @@ static int run(const char *data, size_t data_len, uint32_t N, field_info_t *fiel
     return 0;
 }
 
-match_algo_t l2http_algo = {
+parse_algo_t l2http_algo = {
     .name = "l2http",
     .init = init,
     .run = run,

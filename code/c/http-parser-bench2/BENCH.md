@@ -1,4 +1,4 @@
-# match_algo 性能基准与优化记录
+# 性能基准与优化记录
 
 > 来自 DeepSeek
 
@@ -73,7 +73,7 @@
 
 ### 8.1 测试设置
 
-- 命令：`./match -a <algo> -f <sample> -n 1000000 -w 200000 -s 5`
+- 命令：`./bench -a <algo> -f <sample> -n 1000000 -w 200000 -s 5`
 - 编译：`gcc -O2 -DNDEBUG`；llhttp 启用 `LLHTTP_SSE42_DISPATCH` + `llhttp_sse42.c`（`-msse4.2`），运行时走 SSE4.2 路径。
 - `pico.c` 在修复后才测：`headers[128]`（原 `[HTTP_FIELD_MAX]` 只有 16 个槽位，会截断多于 16 个头的样本）、每轮重置 `num_headers`、检查 `phr_parse_request` 返回值。
 - 样本“头数”只统计首部字段行，不含请求行。
@@ -147,9 +147,9 @@
 ### 10.2 测试设置
 
 - 7 个样本全部参与轮转，顺序：`http_small`、`http.txt`、`http_med`、`http_large`、`http_cap_req`、`http_mime_req`、`http_split_req`，合计约 4 KB。
-- 无预热轮转：`./match -a <algo> -f ...（重复 7 次） -n 1000000 -w 0 -s 5`
+- 无预热轮转：`./bench -a <algo> -f ...（重复 7 次） -n 1000000 -w 0 -s 5`
 - 有预热参考：同上，但 `-w 200000`
-- 冷缓存：`./match -a <algo> -f ...（重复 7 次） -n 200000 -w 0 -s 5 -c`
+- 冷缓存：`./bench -a <algo> -f ...（重复 7 次） -n 200000 -w 0 -s 5 -c`
 - `-c` 的耗时只统计解析本身：`clflush` 在计时区间之外；逐个解析计时带来的 `clock_gettime` 开销已用一段空计时循环测出并从结果中减去。
 
 ### 10.3 结果（avg 单次耗时，ns / 请求，越低越好）
