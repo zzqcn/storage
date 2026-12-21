@@ -14,12 +14,16 @@
 
 extern match_algo_t mpm_algo;
 extern match_algo_t hand_algo;
+extern match_algo_t handv2_algo;    // 一开始不找\r\n\r\n
+extern match_algo_t handv3_algo;    // v2+sse
 extern match_algo_t l2http_algo;
 extern match_algo_t pico_algo;
 
 const match_algo_t *g_algos[] = {
     &mpm_algo,
     &hand_algo,
+    &handv2_algo,
+    &handv3_algo,
     &l2http_algo,
     &pico_algo,
 };

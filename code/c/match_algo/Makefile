@@ -27,7 +27,7 @@ CFLAGS += $(OPT)
 LLHTTP_CFLAGS = $(OPT) $(LLHTTP_INC)
 PICO_CFLAGS = $(OPT) $(PICO_INC)
 
-SRCS = mpm.c hand.c l2http.c pico.c main.c
+SRCS = mpm.c hand.c hand_v2.c hand_v3_sse2.c l2http.c pico.c main.c
 OBJS = $(patsubst %.c, %.o,$(SRCS))
 LLHTTP_OBJS = llhttp.o http.o api.o llhttp_sse42.o
 PICO_OBJS = picohttpparser.o
